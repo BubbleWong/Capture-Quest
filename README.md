@@ -4,7 +4,7 @@
 
 Capture Quest is a realtime camera scavenger hunt PWA for homes, classrooms, parties, and small groups. One player creates a game, shares a QR code or Game ID, and up to 50 players race to photograph safe everyday objects before the clock runs out.
 
-The PWA, public API and realtime room coordination run on Cloudflare Workers and Durable Objects. A private outbound Node.js processor handles OpenRouter tasks, photo validation, pronunciation audio and the existing S3 cache. Completed runs are archived in local PostgreSQL; production never silently falls back to memory.
+Capture Quest runs as a Cloudflare Worker or a standalone Node.js server. Both runtimes serve the PWA and share the game, WebSocket and background-job logic. Text and photo verification use OpenRouter GPT-6.1 Terra. Pronunciation uses a separate speech model.
 
 ## Features
 
@@ -26,48 +26,37 @@ The PWA, public API and realtime room coordination run on Cloudflare Workers and
 
 Game IDs use Crockford Base32. Player-entered codes accept lowercase letters, hyphens or spaces, `O` as `0`, and `I`/`L` as `1`.
 
-## Requirements
+## Run on Node.js
 
-- Node.js 22 or newer and npm for development and deployment.
-- The existing Cloudflare Workers Paid account; rooms use SQLite Durable Objects.
-- A private local processor with PostgreSQL, an OpenRouter key and the existing S3 pronunciation bucket.
+Node.js 22.13 or later runs the full app in a single process. Room state and results
+use SQLite by default, and generated pronunciation audio is cached on disk.
+Configured PostgreSQL and S3-compatible storage can replace those defaults.
 
-## Development
-
-```bash
+```sh
 npm ci
-npm run dev
+npm run build
+npm start
 ```
 
-The local cloud runtime opens on loopback. Run a separate local processor with its private configuration when testing real integrations. For a complete isolated game with fake AI, audio and persistence, run:
+The server defaults to `http://127.0.0.1:3000`. For a deployed Node server, set
+`CAPTURE_QUEST_MODE=production`, provide `OPENROUTER_API_KEY` through the
+environment or private `config.js`, and put it behind an HTTPS reverse proxy
+for browser camera access. See [runtime configuration](docs/HYBRID_ARCHITECTURE.md).
 
-```bash
-npm run ci
-npm run test:hybrid
-```
+## Run on Cloudflare
 
-The second command starts its own loopback runtime, creates 50 players, rejects the 51st, checks host authorization and secret resume, and completes a game through real WebSockets and durable job leases. It never calls a production service.
+The Worker serves the same PWA and API. Durable Objects preserve rooms and job
+leases, Cloudflare Images prepares submitted photos, D1 stores completed results,
+and R2 stores pronunciation audio. The production Worker executes jobs itself.
 
-Production processing uses `npm start` or `npm run worker`. It opens no inbound port. See [the architecture and configuration guide](docs/HYBRID_ARCHITECTURE.md), [deployment and rollback](docs/PUBLISHING.md), and [test boundaries](docs/TESTING.md).
+Use the project's pinned Wrangler. See [deployment and historical migration](docs/PUBLISHING.md)
+before changing a live service.
 
-## Deployment
+## Checks
 
-`npm run deploy` builds versioned public assets and deploys the cloud application. Database/model/S3 credentials stay on the processing host; the only cloud secret is the dedicated task-service token. The ordinary local processor uses an account with result-table privileges, not database administration rights.
-
-Use a candidate Worker URL for acceptance before switching the public domain. Changes to assets, camera code or audio still require a real HTTPS browser/device check. The old Node HTTP/Socket.IO server and managed public tunnel launcher are retired; commit `d4cc8cdcecdc287a1cf4ce7ccc686b21b87c2a58` preserves that implementation in Git.
-
-## Project Structure
-
-```text
-cloudflare/          Public API, room state, job broker and limits.
-public/              PWA, native WebSocket transport, camera, music and UI.
-server/              Shared game rules and private local task processing.
-scripts/             Asset build, syntax checks and bounded game gates.
-prompts/             AI prompt references.
-deploy/              Restricted local processor service definition.
-docs/                Architecture, testing and deployment instructions.
-config.sample.js     Safe local processor configuration template.
-```
+Run `npm run ci` for both runtimes, or `npm run test:hybrid` for the existing
+isolated 50-player transport gate. Neither check connects to production.
+See [test scope](docs/TESTING.md).
 
 ## Music Credits
 

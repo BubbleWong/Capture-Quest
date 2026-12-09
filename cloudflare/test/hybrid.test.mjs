@@ -17,7 +17,7 @@ let mf;
 let bundle;
 const sockets = [];
 
-async function runtime() {
+async function runtime({ direct = false, outboundService } = {}) {
   return new Miniflare({ ...convertV4MiniflareOptions({
     name: 'game',
     modules: true, script: await readFile(bundle, 'utf8'),
@@ -27,9 +27,14 @@ async function runtime() {
       BROKER: { className: 'JobBroker', useSQLite: true },
       LIMITS: { className: 'TrafficLimits', useSQLite: true }
     },
-    durableObjectsPersist: path.join(folder, 'state'),
-    bindings: { WORKER_TOKEN: token, ASSET_VERSION: 'test', TEST_GAME_CONFIG: JSON.stringify({ normalRounds: 1, nextRoundDelayMs: 30, objectTimeoutMs: 10000 }) },
-    serviceBindings: { ASSETS: () => new Response('test') }
+    durableObjectsPersist: path.join(folder, direct ? 'state-cloud' : 'state'),
+    bindings: { WORKER_TOKEN: token, ASSET_VERSION: 'test',
+      TEST_GAME_CONFIG: JSON.stringify({ normalRounds: 1, nextRoundDelayMs: 30, objectTimeoutMs: 10000 }),
+      ...(direct ? { CAPTURE_QUEST_RUNTIME: 'cloud', OPENROUTER_API_KEY: 'test-only' } : {}) },
+    serviceBindings: { ASSETS: () => new Response('test'),
+      ...(direct ? { IMAGES: () => new Response(null, { status: 503 }) } : {}) },
+    d1Databases: direct ? { ARCHIVE: 'archive-test' } : undefined,
+    outboundService
   }), unsafeInspectDurableObjects: true });
 }
 before(async () => {
@@ -38,7 +43,7 @@ before(async () => {
   folder = await mkdtemp(path.join(artifactRoot, 'capture-quest-runtime-'));
   bundle = path.join(folder, 'worker.mjs');
   await build({ entryPoints: [path.join(root, 'cloudflare/index.js')], outfile: bundle,
-    bundle: true, format: 'esm', platform: 'browser', external: ['cloudflare:workers', 'node:*'] });
+    bundle: true, format: 'esm', platform: 'browser', loader: { '.md': 'text' }, external: ['cloudflare:workers', 'node:*'] });
   mf = await runtime();
 }, { timeout: 30000 });
 after(async () => {
@@ -224,4 +229,47 @@ test('daily AI cap prevents new paid work while result archival remains availabl
   assert.equal(ai.payload, '{}');
   assert.equal(JSON.parse(ai.result).error.code, 'DAILY_QUOTA');
   assert.equal((await brokerSql.exec('SELECT status FROM jobs WHERE id=?', archiveId))[0].status, 'queued');
+});
+
+test('cloud jobs run without a polling process and archive on D1', { timeout: 20000 }, async () => {
+  const original = mf;
+  let modelCalls = 0;
+  const direct = await runtime({ direct: true, outboundService: async (request) => {
+    assert.equal(new URL(request.url).hostname, 'openrouter.ai');
+    const payload = await request.json();
+    assert.equal(payload.model, 'openai/gpt-6.1-terra');
+    assert.equal(payload.temperature, undefined);
+    assert.equal(payload.response_format.type, 'json_object');
+    assert(payload.messages.every(({ content }) => content));
+    modelCalls += 1;
+    return Response.json({ choices: [{ message: {
+      content: JSON.stringify({ items: ['book', 'cup', 'pencil', 'shoe', 'chair', 'towel'] })
+    } }] });
+  } });
+  mf = direct;
+  try {
+    const archive = await mf.getD1Database('ARCHIVE');
+    const schema = await readFile(path.join(root, 'cloudflare/migrations/0001_archive.sql'), 'utf8');
+    await archive.batch(schema.split(';').filter((part) => part.trim())
+      .map((part) => archive.prepare(part.trim())));
+    const health = await (await mf.dispatchFetch(`${origin}/api/health`)).json();
+    assert.equal(health.architecture, 'cloudflare');
+    assert.equal(health.workerOnline, true);
+    assert.equal((await post('/internal/worker/claim', { workerId: 'local' }, true)).status, 404);
+
+    const session = (await post('/api/games', { username: 'Host' })).body;
+    const owner = await connect(session);
+    const guest = await connect((await post(`/api/games/${session.gameId}/join`, { username: 'Guest' })).body);
+    assert.equal((await action(owner, 'start_game')).ok, true);
+    await until(() => latest(guest)?.currentRound?.status === 'active', 'cloud job alarm delivery');
+    assert(modelCalls > 0);
+    assert.equal((await action(owner, 'end_game')).ok, true);
+    const result = await until(
+      () => archive.prepare('SELECT id FROM games').first(), 'cloud archive');
+    assert.match(result.id, new RegExp(`^${session.gameId}:`));
+    assert.equal((await archive.prepare('SELECT COUNT(*) AS n FROM game_scores').first()).n, 2);
+  } finally {
+    mf = original;
+    await direct.dispose();
+  }
 });

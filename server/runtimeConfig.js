@@ -18,8 +18,8 @@ const defaults = {
   },
   openRouter: {
     apiKey: "",
-    model: "openai/gpt-5.4-mini",
-    visionModel: "google/gemini-3.5-flash-lite",
+    model: "openai/gpt-6.1-terra",
+    visionModel: "openai/gpt-6.1-terra",
     ttsModel: "google/gemini-3.1-flash-tts-preview",
     ttsVoice: "Kore",
     ttsResponseFormat: "pcm",

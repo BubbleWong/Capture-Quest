@@ -14,6 +14,7 @@
     "run_worker_first": [
       "/api/*",
       "/internal/*",
+      "/media/audio/*",
       "/",
       "/index.html",
       "/manifest.webmanifest",
@@ -53,10 +54,15 @@
   },
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 0.1
+    "head_sampling_rate": 0.1,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
   },
   "vars": {
-    "ASSET_VERSION": "hybrid"
+    "ASSET_VERSION": "cloud",
+    "CAPTURE_QUEST_RUNTIME": "cloud"
   },
   "preview_urls": false,
   "routes": [
@@ -64,5 +70,36 @@
       "pattern": "cq.bubbleh.com",
       "custom_domain": true
     }
-  ]
+  ],
+  "rules": [
+    {
+      "type": "Text",
+      "globs": [
+        "**/*.md"
+      ],
+      "fallthrough": true
+    }
+  ],
+  "images": {
+    "binding": "IMAGES"
+  },
+  "d1_databases": [
+    {
+      "binding": "ARCHIVE",
+      "database_name": "capture-quest",
+      "database_id": "4f6be78d-bd82-4f28-ae29-9e20a4c80470",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "AUDIO",
+      "bucket_name": "capture-quest-audio"
+    }
+  ],
+  "secrets": {
+    "required": [
+      "OPENROUTER_API_KEY"
+    ]
+  }
 }

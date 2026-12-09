@@ -19,6 +19,11 @@ const token = crypto.randomBytes(32).toString('base64url');
 configuration.main = path.join(root, 'cloudflare/index.js');
 configuration.assets.directory = path.join(root, 'dist/public');
 delete configuration.routes;
+delete configuration.images;
+delete configuration.d1_databases;
+delete configuration.r2_buckets;
+delete configuration.secrets;
+delete configuration.vars.CAPTURE_QUEST_RUNTIME;
 configuration.vars = {
   ...configuration.vars,
   ASSET_VERSION: `gate-${crypto.randomUUID()}`,

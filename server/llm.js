@@ -1,7 +1,5 @@
 import fs from "node:fs/promises";
 import { readLimitedJson, requestTimeout } from "./localWorkerHttp.js";
-import path from "node:path";
-import { projectRoot } from "./runtimeConfig.js";
 
 const fallbackObjects = [
   "water bottle",
@@ -335,7 +333,7 @@ const chineseFallbackAdjectives = {
 };
 
 async function readPrompt(name) {
-  return fs.readFile(path.join(projectRoot, "prompts", name), "utf8");
+  return fs.readFile(new URL(`../prompts/${name}`, import.meta.url), "utf8");
 }
 
 function tryParseJson(text) {
@@ -476,16 +474,19 @@ function languageInstruction(language) {
   ].join("\n");
 }
 
-export function createLlm(config, logger = console) {
+export function createLlm(config, logger = console, { loadPrompt = readPrompt } = {}) {
   const openRouter = config.openRouter || {};
   const hasKey = Boolean(openRouter.apiKey);
 
   async function chat(messages, options = {}) {
+    const model = options.model || openRouter.model;
     const body = {
-      model: options.model || openRouter.model,
+      model,
       messages,
-      temperature: options.temperature ?? 0.7,
-      response_format: { type: "json_object" }
+      response_format: { type: "json_object" },
+      ...(model === "openai/gpt-6.1-terra"
+        ? { provider: { require_parameters: true } }
+        : { temperature: options.temperature ?? 0.7 })
     };
     const response = await fetch(`${openRouter.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
@@ -517,8 +518,8 @@ export function createLlm(config, logger = console) {
 
       try {
         const [systemPrompt, seedPrompt] = await Promise.all([
-          readPrompt("system_prompt.md"),
-          readPrompt("seed_items.md")
+          loadPrompt("system_prompt.md"),
+          loadPrompt("seed_items.md")
         ]);
         const content = await chat(
           [
@@ -553,8 +554,8 @@ export function createLlm(config, logger = console) {
 
       try {
         const [systemPrompt, selectPrompt] = await Promise.all([
-          readPrompt("system_prompt.md"),
-          readPrompt("select_item.md")
+          loadPrompt("system_prompt.md"),
+          loadPrompt("select_item.md")
         ]);
         const content = await chat(
           [
@@ -599,8 +600,8 @@ export function createLlm(config, logger = console) {
 
       try {
         const [systemPrompt, identityPrompt] = await Promise.all([
-          readPrompt("system_prompt.md"),
-          readPrompt("identity.md")
+          loadPrompt("system_prompt.md"),
+          loadPrompt("identity.md")
         ]);
         const content = await chat(
           [

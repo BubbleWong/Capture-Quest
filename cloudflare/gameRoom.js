@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { DurableObject } from 'cloudflare:workers';
 import QRCode from 'qrcode/lib/core/qrcode.js';
 import SvgRenderer from 'qrcode/lib/renderer/svg-tag.js';
 import { DurableGameEngine } from './durableEngine.js';
@@ -13,9 +12,23 @@ const ACTIONS = {
   leave_game: 'leaveGame', submit_capture: 'submitCapture', skip_round: 'voteSkipRound'
 };
 
-export class GameRoom extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
+const cloudSockets = {
+  upgrade(ctx, _request, attachment) {
+    const pair = new WebSocketPair();
+    pair[1].serializeAttachment(attachment);
+    ctx.acceptWebSocket(pair[1]);
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  },
+  setAutoResponse(ctx) {
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+};
+
+export class GameRoomController {
+  constructor(ctx, env, platform = cloudSockets) {
+    this.ctx = ctx;
+    this.env = env;
+    this.platform = platform;
     this.outgoing = [];
     this.sockets = new Map();
     this.meta = { gameId: null, lastActivity: Date.now(), jobs: {}, recent: {} };
@@ -68,7 +81,7 @@ export class GameRoom extends DurableObject {
           this.engine.socketSessions.set(socket.id, { gameId: this.game.id, playerId: player.id });
         }
       }
-      ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+      this.platform.setAutoResponse(ctx);
     });
   }
 
@@ -189,11 +202,11 @@ export class GameRoom extends DurableObject {
       const unauthenticated = this.ctx.getWebSockets().filter((ws) => !ws.deserializeAttachment()?.authenticated);
       if (unauthenticated.length >= 8) return json({ ok: false, error: 'Too many connections.' }, 429);
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return json({ ok: false }, 426);
-      const pair = new WebSocketPair();
-      pair[1].serializeAttachment({ socketId: crypto.randomUUID(), authDeadline: Date.now() + 10000 });
-      this.ctx.acceptWebSocket(pair[1]);
+      const response = await this.platform.upgrade(this.ctx, request, {
+        socketId: crypto.randomUUID(), authDeadline: Date.now() + 10000
+      });
       await this.scheduleAlarm();
-      return new Response(null, { status: 101, webSocket: pair[0] });
+      return response;
     }
     const body = await readJson(request, url.pathname === '/job-result' ? 160000 : 32768);
     if (url.pathname === '/job-result') {

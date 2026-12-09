@@ -164,7 +164,7 @@ export class DurableGameEngine extends GameEngine {
     } else if (job.meta.purpose === 'audio') {
       if (game.audioJobId !== job.id) return;
       const audioUrl = outcome.ok && typeof outcome.result === 'string' &&
-        /^https:\/\//.test(outcome.result) ? outcome.result.slice(0, 2048) : '';
+        /^(?:https:\/\/|\/media\/audio\/(?:tts\/|[a-f0-9]{64}\.(?:mp3|wav)$))/.test(outcome.result) ? outcome.result.slice(0, 2048) : '';
       this.beginPreparedRound(game, audioUrl);
     } else if (job.meta.purpose === 'photo') {
       if (game.verificationJobId !== job.id) return;

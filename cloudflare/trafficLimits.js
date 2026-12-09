@@ -1,9 +1,8 @@
-import { DurableObject } from 'cloudflare:workers';
 import { json, readJson, rows } from './shared.js';
 
-export class TrafficLimits extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
+export class TrafficLimitsController {
+  constructor(ctx) {
+    this.ctx = ctx;
     this.sql = ctx.storage.sql;
     this.sql.exec('CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, value INTEGER NOT NULL, expires INTEGER NOT NULL)');
   }

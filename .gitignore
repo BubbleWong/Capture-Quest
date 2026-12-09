@@ -73,6 +73,9 @@ web_modules/
 # Local app configuration with credentials
 config.js
 
+# Local Node server data
+.capture-quest/
+
 # Local Cloudflare runtime state and private development bindings
 .wrangler/
 .dev.vars

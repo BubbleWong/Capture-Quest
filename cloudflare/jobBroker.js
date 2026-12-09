@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
-import { DurableObject } from 'cloudflare:workers';
+import { executeJob } from '../server/jobHandlers.js';
 import { JOB_TYPES, json, readJson, ROOM_TTL, rows } from './shared.js';
 
-// A small durable dispatch queue. Its only consumers are authenticated local
-// workers. Payloads never enter logs; photo jobs expire after a few minutes.
-export class JobBroker extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
+// Job leases and result delivery use the same durable queue in both runtimes.
+export class JobBrokerController {
+  constructor(ctx, env, handlers = env.JOB_HANDLERS || null) {
+    this.ctx = ctx;
+    this.env = env;
+    this.handlers = handlers;
+    this.processing = false;
     this.delivering = false;
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (
@@ -31,8 +33,7 @@ export class JobBroker extends DurableObject {
       FROM jobs WHERE status='completed'`, ROOM_TTL)[0];
     const choices = [now + ROOM_TTL];
     if (deadlines?.expiry) choices.push(deadlines.expiry);
-    // Polling local workers drive queued jobs; alarms only handle deadlines and
-    // leases, not an always-due queued 'available' timestamp.
+    if (this.handlers && !this.processing && deadlines?.pending) choices.push(deadlines.pending);
     const leased = rows(this.sql, "SELECT MIN(lease_until) AS deadline FROM jobs WHERE status='leased'")[0]?.deadline;
     if (leased) choices.push(leased);
     if (completed?.cleanup) choices.push(completed.cleanup);
@@ -45,7 +46,9 @@ export class JobBroker extends DurableObject {
     if (url.pathname === '/status') {
       const lastSeen = rows(this.sql, 'SELECT MAX(seen) AS last_seen FROM worker_status')[0]?.last_seen || null;
       const pending = rows(this.sql, "SELECT COUNT(*) AS count FROM jobs WHERE status <> 'completed'")[0]?.count || 0;
-      return json({ workerOnline: Boolean(lastSeen && Date.now() - lastSeen < 180000), lastSeen, pending });
+      const direct = this.env.RUNTIME || this.env.CAPTURE_QUEST_RUNTIME;
+      const workerOnline = direct ? Boolean(this.handlers) : Boolean(lastSeen && Date.now() - lastSeen < 180000);
+      return json({ workerOnline, lastSeen, pending });
     }
     const body = await readJson(request, url.pathname === '/enqueue' ? 620000 : 160000);
     let result;
@@ -150,8 +153,46 @@ export class JobBroker extends DurableObject {
     } finally { this.delivering = false; }
   }
 
+  async runJob(slot) {
+    const workerId = `in-process:${slot}`;
+    const makeRequest = (action, body) => new Request(`https://broker/${action}`, {
+      method: 'POST', body: JSON.stringify(body)
+    });
+    const claim = await this.fetch(makeRequest('claim', { workerId }));
+    const { job } = await claim.json();
+    if (!job) return;
+
+    let outcome;
+    try {
+      const result = await executeJob(job, this.handlers);
+      outcome = { ok: true, result };
+    } catch (error) {
+      outcome = { ok: false, error: {
+        code: /^[A-Z_]{1,50}$/.test(error?.code || '') ? error.code : 'PROCESSING_ERROR',
+        retryable: error?.retryable !== false
+      } };
+    }
+    const completed = await this.fetch(makeRequest('result', {
+      workerId, jobId: job.id, leaseToken: job.leaseToken, ...outcome
+    }));
+    await completed.body?.cancel();
+  }
+
   async alarm() {
     this.expire(Date.now());
+    if (this.handlers && !this.processing) {
+      this.processing = true;
+      try {
+        const attempts = await Promise.allSettled([this.runJob(1), this.runJob(2)]);
+        for (const attempt of attempts) {
+          if (attempt.status === 'rejected') {
+            console.error(JSON.stringify({ event: 'broker_job_processing_failed' }));
+          }
+        }
+      } finally {
+        this.processing = false;
+      }
+    }
     await this.deliver();
     await this.schedule();
   }

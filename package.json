@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "description": "A PWA camera scavenger hunt game for homes and schools.",
-  "main": "server/localWorker.js",
+  "main": "server/nodeServer.js",
   "scripts": {
-    "start": "node server/localWorker.js",
+    "start": "node server/nodeServer.js",
     "dev": "npm run build && wrangler dev --config cloudflare/wrangler.jsonc",
     "check": "node scripts/check-syntax.mjs",
     "test": "node --test scripts/tests/*.test.mjs cloudflare/test/*.test.mjs",
@@ -22,15 +22,15 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1063.0",
     "pg": "^8.12.0",
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.5",
+    "qrcode": "^1.5.4",
+    "ws": "^8.22.0"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "devDependencies": {
     "miniflare": "^5.20261023.1-beta",
-    "qrcode": "^1.5.4",
-    "wrangler": "^4.154.0",
-    "ws": "^8.22.0"
+    "wrangler": "^4.154.0"
   }
 }
