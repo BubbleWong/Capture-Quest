@@ -54,6 +54,9 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
     concurrency:
       group: capture-quest-production
       cancel-in-progress: false
