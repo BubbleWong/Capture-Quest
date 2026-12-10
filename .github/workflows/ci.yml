@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Node ${{ matrix.node-version }}
@@ -35,12 +38,77 @@ jobs:
         run: npm test
 
       - name: Build public assets and check the Worker bundle
-        run: |
-          npm run build
-          npx wrangler deploy --dry-run --config cloudflare/wrangler.jsonc
+        run: npm run deploy -- --versioned --dry-run
 
       - name: Run native WebSocket 50-player game
         run: npm run test:hybrid
         env:
           CAPTURE_QUEST_SKIP_LOCAL_CONFIG: '1'
           HYBRID_GATE_PORT: '3199'
+
+  deploy:
+    name: Deploy Capture Quest to Cloudflare
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && github.repository == 'BubbleWong/Capture-Quest'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: capture-quest-production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://cq.bubbleh.com
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.x'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check whether this commit is still on top of main
+        id: release
+        run: |
+          main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [ "$main" = "$GITHUB_SHA" ]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'A newer main commit supersedes this run.'
+          fi
+
+      - name: Publish Worker version
+        if: steps.release.outputs.current == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo '::error::Set the CLOUDFLARE_API_TOKEN GitHub Actions secret.'
+            exit 1
+          fi
+          npm run deploy -- --versioned
+
+      - name: Verify the production revision and D1 health
+        if: steps.release.outputs.current == 'true'
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if curl --fail --silent --show-error --max-time 8 \
+              https://cq.bubbleh.com/api/health \
+              | jq -e --arg revision "$GITHUB_SHA" '
+                  .ok == true and .architecture == "cloudflare"
+                  and .database == "d1" and .revision == $revision
+                ' >/dev/null; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo '::error::Production did not return the deployed revision and healthy D1.'
+          exit 1

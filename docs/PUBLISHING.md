@@ -56,8 +56,27 @@ Imported audio is served through the Worker without publishing the R2 bucket.
 Deploy the verified main Worker version with its production bindings and
 read back the public hostname and end-to-end result. Preserve the Worker
 name, Durable Object namespace bindings and SQLite migration tags.
-`npm run deploy` builds and publishes a clean committed revision using the
-checked-in configuration.
+
+### GitHub Actions
+
+A push to `main` on `BubbleWong/Capture-Quest` runs the Node 22 and 24 test
+matrix and deploys after both jobs succeed. Set the GitHub Actions secret
+`CLOUDFLARE_API_TOKEN` to an account-owned API token with the Editor role for
+the existing `capture-quest` Worker. The account ID is pinned in the checked-in
+Wrangler configuration. Provision `OPENROUTER_API_KEY` once as a Worker
+secret in Cloudflare. The deployment checks the uploaded version for that
+binding before promoting it.
+
+The job uses `npm run deploy -- --versioned` to upload the tested commit
+and promote the reported version ID. It verifies the SHA and D1 health
+through `cq.bubbleh.com`. Route changes, D1 migrations, and R2 provisioning are
+separate operations. Apply any required schema migrations before merging
+a release that uses them. The deploy job uses the GitHub `production`
+environment and also accepts the repository Actions secret.
+
+For manual provisioning or changes to a Worker route, `npm run deploy`
+builds and publishes a clean committed revision using the checked-in
+configuration and the operator's Cloudflare credentials.
 
 Keep the old source data until the final cloud verification succeeds.
 Then remove only the audited Capture Quest services, deployment files,
